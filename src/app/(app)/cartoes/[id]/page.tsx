@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { CalendarCheck, CalendarClock, FileUp, Pencil } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { BackLink, HeaderIconLink } from "@/components/back-link";
-import { currentReferenceMonth, formatDayMonth } from "@/lib/date";
+import { currentReferenceMonth, formatDayMonth, todayISO } from "@/lib/date";
 import { sessionTimezone } from "@/lib/user-time";
 import { invoiceRefForMonth, ymd } from "@/lib/invoice";
 import { resolveOpenMonths } from "@/lib/card-invoices";
@@ -10,6 +10,7 @@ import { categoriesByTransaction } from "@/lib/invoice-categories";
 import { Money } from "@/components/money";
 import { HideValuesToggle } from "@/components/hide-values-toggle";
 import { InvoiceTabs, type InvoiceItem } from "@/components/invoice-tabs";
+import { InvoiceCredits } from "@/components/invoice-credits";
 import { InvoicePaidToggle } from "@/components/invoice-paid-toggle";
 import { MonthNav } from "@/components/month-nav";
 import { getSessionUser } from "@/lib/auth";
@@ -99,7 +100,7 @@ export default async function CartaoDetailPage({
   const itemsQuery = Promise.resolve(
     supabase.rpc("invoice_items", { p_card_id: id, p_ref_month: refMonth }),
   );
-  const [{ data: items }, { data: invoice }, availableCents, categories] = await Promise.all([
+  const [{ data: items }, { data: invoice }, availableCents, categories, { data: balances, error: balanceError }] = await Promise.all([
     itemsQuery,
     supabase
       .from("invoices")
@@ -117,14 +118,19 @@ export default async function CartaoDetailPage({
         (data ?? []).map((it) => it.transaction_id),
       ),
     ),
+    supabase.rpc("invoice_balances_for", { p_card_ids: [id], p_months: [refMonth] }),
   ]);
+  if (balanceError) throw new Error("Não foi possível calcular o saldo da fatura.");
+  const balance = balances?.[0];
+  const { data: credits, error: creditError } = invoice ? await supabase.from("invoice_credits").select("id, description, amount_cents, posted_date").eq("invoice_id", invoice.id).order("posted_date", { ascending: false }) : { data: [], error: null };
+  if (creditError) throw new Error("Não foi possível consultar os créditos.");
 
   const groups: Record<Kind, InvoiceItem[]> = { installment: [], recurring: [], single: [] };
-  let total = 0;
+  let gross = 0;
   for (const it of items ?? []) {
     const deleted = it.deleted_at != null;
     // Excluídos não entram no total da fatura.
-    if (!deleted) total += it.amount_cents;
+    if (!deleted) gross += it.amount_cents;
     groups[it.kind as Kind].push({
       id: it.id,
       transactionId: it.transaction_id,
@@ -138,6 +144,7 @@ export default async function CartaoDetailPage({
     });
   }
 
+  const total = balance?.total_cents ?? gross;
   const [ry, rm0] = ymd(refMonth);
   const computed = invoiceRefForMonth(ry, rm0, {
     closingDay: card.closing_day,
@@ -190,8 +197,16 @@ export default async function CartaoDetailPage({
         className="animate-month-in rounded-2xl p-4 text-white shadow-sm motion-reduce:animate-none"
         style={{ backgroundColor: card.color ?? "#16a34a" }}
       >
-        <p className="text-xs opacity-90">Total da fatura</p>
+        <p className="text-xs opacity-90">Total a pagar na fatura</p>
         <Money cents={total} className="block text-3xl font-bold" />
+        {balance && (balance.credit_cents > 0 || balance.previous_credit_cents > 0) && (
+          <div className="mt-2 space-y-1 rounded-xl bg-white/15 px-3 py-2 text-sm">
+            <div className="flex justify-between"><span>Compras e parcelas</span><Money cents={balance.gross_cents}/></div>
+            {balance.credit_cents > 0 && <div className="flex justify-between"><span>Estornos e créditos</span><Money cents={-balance.credit_cents}/></div>}
+            {balance.previous_credit_cents > 0 && <div className="flex justify-between"><span>Crédito anterior</span><Money cents={-balance.previous_credit_cents}/></div>}
+            {balance.carry_cents > 0 && <div className="flex justify-between font-semibold"><span>Saldo credor para próximas faturas</span><Money cents={balance.carry_cents}/></div>}
+          </div>
+        )}
 
         <div className="mt-3 grid grid-cols-2 gap-2">
           <div className="flex items-center gap-2 rounded-xl bg-white/15 px-3 py-2">
@@ -217,7 +232,7 @@ export default async function CartaoDetailPage({
           </div>
         )}
 
-        {invoice && (
+        {invoice && (total > 0 || invoice.status === "paid") && (
           <div className="mt-2">
             <InvoicePaidToggle
               invoiceId={invoice.id}
@@ -229,6 +244,7 @@ export default async function CartaoDetailPage({
         )}
       </div>
 
+      <InvoiceCredits key={refMonth} cardId={id} month={refMonth} today={todayISO(tz)} credits={credits ?? []} paid={invoice?.status === "paid"}/>
       <InvoiceTabs groups={groups} currentMonth={refMonth} cardId={id} />
     </div>
   );

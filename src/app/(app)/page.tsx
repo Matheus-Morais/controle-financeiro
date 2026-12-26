@@ -161,7 +161,7 @@ export default async function DashboardPage({
         {/* Faturas cujo vencimento cai neste mês, separadas por já resolvidas ou não */}
         {invoicesToPay.length > 0 && (
           <section className="flex flex-col gap-2">
-            <h2 className="font-semibold">Faturas a pagar</h2>
+            <h2 className="font-semibold">Faturas em aberto</h2>
             <ul className="flex flex-col gap-2">
               {invoicesToPay.map((inv) => (
                 <InvoiceRow key={inv.id} inv={inv} />
@@ -185,7 +185,7 @@ export default async function DashboardPage({
         {hasChartData && (
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs text-neutral-500">Gastos lançados no mês (competência)</p>
+              <p className="text-xs text-neutral-500">Compras e gastos brutos por competência (antes dos estornos)</p>
               <Link
                 href={`/graficos?mes=${month}`}
                 className="shrink-0 text-sm font-medium text-brand"
@@ -272,7 +272,8 @@ function InvoiceRow({ inv }: { inv: InvoiceDue }) {
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
           <Money cents={inv.totalCents} className="font-semibold" />
-          <InvoiceStateBadge state={inv.state} />
+          {inv.totalCents === 0 && inv.state !== "paid" ? <span className="text-xs text-brand">Sem valor a pagar</span> : <InvoiceStateBadge state={inv.state} />}
+          {!!inv.carryCents && <span className="text-xs text-brand">Crédito: <Money cents={inv.carryCents}/></span>}
         </div>
       </Link>
     </li>

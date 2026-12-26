@@ -46,6 +46,7 @@ export async function GET() {
     { data: incomes },
     { data: budgets },
     { data: invoices },
+    { data: credits, error: creditError },
   ] = await Promise.all([
     supabase
       .from("installments")
@@ -65,9 +66,11 @@ export async function GET() {
       .select("description, amount_cents, receipt_date, reference_month, is_recurring")
       .order("reference_month"),
     supabase.from("budgets").select("category_id, reference_month, limit_cents"),
-    supabase.from("invoices").select("card_id, reference_month, status"),
+    supabase.from("invoices").select("id, card_id, reference_month, status"),
+    supabase.from("invoice_credits").select("invoice_id, description, amount_cents, posted_date").order("posted_date"),
   ]);
 
+  if (creditError) return NextResponse.json({ error: "Não foi possível exportar os créditos." }, { status: 500 });
   const txById = new Map((txs ?? []).map((t) => [t.id, t]));
   const nameById = new Map<string, string>();
   for (const c of cards ?? []) nameById.set(c.id, c.name);
@@ -117,6 +120,16 @@ export async function GET() {
         .map(csvCell)
         .join(";"),
     );
+  }
+
+  // Créditos separados das receitas: são abatimentos do cartão.
+  const invoiceById = new Map((invoices ?? []).map((i) => [i.id, i]));
+  section("CREDITOS DE FATURA", ["Competencia", "Data do credito", "Descricao", "Cartao", "Valor do credito"]);
+  for (const credit of credits ?? []) {
+    const invoice = invoiceById.get(credit.invoice_id);
+    if (!invoice) continue;
+    rows.push([invoice.reference_month.slice(0, 7), brDate(credit.posted_date),
+      credit.description, nameById.get(invoice.card_id) ?? "", brMoney(credit.amount_cents)].map(csvCell).join(";"));
   }
 
   // ── Recebimentos ──────────────────────────────────────────────────────────
