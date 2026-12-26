@@ -126,3 +126,62 @@ export async function restoreInstallment(input: {
 
   revalidatePath("/", "layout");
 }
+
+/** Crédito confirmado na fatura, nunca recebido em dinheiro. */
+export async function saveInvoiceCredit(
+  cardId: string,
+  month: string,
+  creditId: string | undefined,
+  _previous: { error?: string; saved?: boolean } | undefined,
+  formData: FormData,
+): Promise<{ error?: string; saved?: boolean }> {
+  const { invoiceCreditSchema } = await import("@/lib/invoice-credit");
+  const { invoiceRefForMonth, ymd } = await import("@/lib/invoice");
+  const parsed = invoiceCreditSchema.safeParse({
+    cardId, month, creditId,
+    description: formData.get("description"),
+    amount: formData.get("amount"),
+    postedDate: formData.get("postedDate"),
+  });
+  if (!parsed.success) return { error: "Confira a descrição, o valor positivo e a data do crédito." };
+  const v = parsed.data;
+  const db = await createClient();
+  const { data: { user } } = await db.auth.getUser();
+  if (!user) return { error: "Não autenticado." };
+  const { data: card } = await db.from("cards").select("closing_day, due_day")
+    .eq("id", v.cardId).eq("user_id", user.id).maybeSingle();
+  if (!card) return { error: "Cartão não encontrado." };
+  const { data: invoice } = await db.from("invoices").select("id, status")
+    .eq("card_id", v.cardId).eq("reference_month", v.month).eq("user_id", user.id).maybeSingle();
+  if (invoice?.status === "paid") return { error: "Reabra a fatura antes de alterar créditos." };
+  if (v.creditId) {
+    if (!invoice) return { error: "Fatura não encontrada." };
+    const { data, error } = await db.from("invoice_credits").update({
+      description: v.description, amount_cents: v.amount, posted_date: v.postedDate,
+    }).eq("id", v.creditId).eq("user_id", user.id).eq("invoice_id", invoice.id).select("id").maybeSingle();
+    if (error || !data) return { error: "Não foi possível alterar o crédito." };
+  } else {
+    const [year, month0] = ymd(v.month);
+    const ref = invoiceRefForMonth(year, month0, { closingDay: card.closing_day, dueDay: card.due_day });
+    const { error } = await db.rpc("create_invoice_credit", {
+      p_card_id: v.cardId, p_reference_month: v.month, p_closing_date: ref.closingDate,
+      p_due_date: ref.dueDate, p_amount_cents: v.amount, p_description: v.description,
+      p_posted_date: v.postedDate,
+    });
+    if (error) return { error: "Não foi possível registrar o crédito. Confira se a fatura está aberta." };
+  }
+  revalidatePath("/", "layout");
+  return { saved: true };
+}
+
+export async function deleteInvoiceCredit(creditId: string): Promise<{ error?: string }> {
+  if (!UUID_RE.test(creditId)) return { error: "Crédito inválido." };
+  const db = await createClient();
+  const { data: { user } } = await db.auth.getUser();
+  if (!user) return { error: "Não autenticado." };
+  const { data, error } = await db.from("invoice_credits").delete()
+    .eq("id", creditId).eq("user_id", user.id).select("id").maybeSingle();
+  if (error || !data) return { error: "Não foi possível excluir. Confira se a fatura está aberta." };
+  revalidatePath("/", "layout");
+  return {};
+}

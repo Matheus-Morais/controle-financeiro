@@ -131,6 +131,7 @@ export interface InvoiceDue {
   closingDate: string;
   /** Total da fatura em centavos (soma das parcelas, exclui soft-deleted). */
   totalCents: number;
+  carryCents?: number;
   state: InvoiceState;
 }
 
@@ -188,6 +189,7 @@ export async function monthCashFlow(
     dueDate: inv.due_date,
     closingDate: inv.closing_date,
     totalCents: inv.total_cents,
+    carryCents: inv.carry_cents ?? 0,
     state: deriveInvoiceState(inv.status, inv.closing_date, today),
   }));
 

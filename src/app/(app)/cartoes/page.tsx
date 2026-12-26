@@ -9,7 +9,6 @@ import {
 } from "@/lib/date";
 import { invoiceRefForMonth, ymd } from "@/lib/invoice";
 import { sessionTimezone } from "@/lib/user-time";
-import { aggregateInstallmentTotals } from "@/lib/reports";
 import { resolveOpenMonths } from "@/lib/card-invoices";
 import { getSessionUser } from "@/lib/auth";
 import { materializeRecurringMonths } from "@/lib/recurring";
@@ -54,16 +53,11 @@ export default async function CartoesPage() {
   const openByCard = await resolveOpenMonths(supabase, cardIds, currentMonth);
   const openMonths = [...new Set([...openByCard.values()])];
 
-  // Total das parcelas das faturas em aberto (uma query, agregada por cartão+mês).
-  const { data: installments } = cardIds.length
-    ? await supabase
-        .from("installments")
-        .select("card_id, reference_month, amount_cents")
-        .in("card_id", cardIds)
-        .in("reference_month", openMonths)
-        .is("deleted_at", null)
-    : { data: [] };
-  const totals = aggregateInstallmentTotals(installments ?? []);
+  const { data: balances, error } = cardIds.length
+    ? await supabase.rpc("invoice_balances_for", { p_card_ids: cardIds, p_months: openMonths })
+    : { data: [], error: null };
+  if (error) throw new Error("Não foi possível calcular os saldos dos cartões.");
+  const totals = new Map((balances ?? []).map((b) => [`${b.card_id}|${b.reference_month}`, b]));
 
   return (
     <div className="flex flex-col gap-4">
@@ -87,7 +81,8 @@ export default async function CartoesPage() {
               closingDay: card.closing_day,
               dueDay: card.due_day,
             });
-            const total = totals.get(`${card.id}|${openMonth}`) ?? 0;
+            const balance = totals.get(`${card.id}|${openMonth}`);
+            const total = balance?.total_cents ?? 0;
 
             return (
               <li key={card.id}>
@@ -105,6 +100,7 @@ export default async function CartoesPage() {
                     <div className="text-right">
                       <p className="text-xs opacity-90">{openMonthLabel(currentMonth, openMonth)}</p>
                       <Money cents={total} className="block text-lg font-bold" />
+                      {!!balance?.carry_cents && <p className="text-xs">Crédito: <Money cents={balance.carry_cents}/></p>}
                     </div>
                     <ChevronRight size={18} className="opacity-80" />
                   </div>

@@ -121,6 +121,25 @@ export type Invoice = Timestamps & {
   paid_at: string | null;
 };
 
+export type InvoiceCredit = Timestamps & {
+  id: string;
+  user_id: string;
+  invoice_id: string;
+  description: string;
+  amount_cents: number;
+  posted_date: string;
+};
+
+export type InvoiceBalance = {
+  card_id: string;
+  reference_month: string;
+  gross_cents: number;
+  credit_cents: number;
+  previous_credit_cents: number;
+  carry_cents: number;
+  total_cents: number;
+};
+
 export type Income = Timestamps & {
   id: string;
   user_id: string;
@@ -189,6 +208,7 @@ export type Database = {
       transactions: Table<Transaction>;
       installments: Table<Installment>;
       invoices: Table<Invoice>;
+      invoice_credits: Table<InvoiceCredit>;
       incomes: Table<Income>;
       budgets: Table<Budget>;
       push_subscriptions: Table<PushSubscriptionRow>;
@@ -197,6 +217,14 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
+      create_invoice_credit: {
+        Args: { p_card_id: string; p_reference_month: string; p_closing_date: string; p_due_date: string; p_description: string; p_amount_cents: number; p_posted_date: string };
+        Returns: string;
+      };
+      invoice_balances_for: {
+        Args: { p_card_ids: string[]; p_months: string[] };
+        Returns: InvoiceBalance[];
+      };
       reset_account_data: {
         Args: Record<PropertyKey, never>;
         Returns: void;
@@ -300,6 +328,7 @@ export type Database = {
             due_date: string;
             status: InvoiceStatus;
             total_cents: number;
+            carry_cents?: number;
           }[];
         };
       };
